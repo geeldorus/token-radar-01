@@ -15,10 +15,11 @@
       <p class="lede">Every protocol below records no token yet. Each row's implied value is the
       radar's own claim, from the protocol's TVL counted at diminishing returns, its seven-day
       growth and how long it has run with no token — never from a list of names. Click a row for
-      its model maths and farm plan.</p>
+      its model maths, costed farm verdict and farm plan.</p>
     </div>
     <dl class="stats" id="stats"></dl>
   </div>
+  <div class="integrity" id="integrity" aria-label="Integrity strip"></div>
 </header>
 
 <main>
@@ -53,6 +54,8 @@
     <dl class="d-grid" id="d-grid"></dl>
     <h3>How the value is built</h3>
     <dl class="factors" id="d-factors"></dl>
+    <h3>Costed farm verdict</h3>
+    <dl class="factors" id="d-verdict"></dl>
     <h3>Farm plan</h3>
     <ol class="steps" id="d-steps"></ol>
   </section>
@@ -69,11 +72,17 @@
           <th data-k="growth" class="num">7d</th>
           <th data-k="age" class="num">Age</th>
           <th data-k="value" class="num">Implied value</th>
+          <th>Farm verdict</th>
         </tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
+
+  <section class="validation">
+    <h2>Held-out validation — tested twice, on data the ranking never used</h2>
+    <div id="validation-body"></div>
+  </section>
 
   <section class="live">
     <h2>Already trading — not ranked</h2>
@@ -90,7 +99,7 @@
   </section>
 
   <section class="model-note">
-    <h2>The model, in full (radar-3)</h2>
+    <h2>The model, in full (radar-4)</h2>
     <p><code>implied = size base × category multiple × growth × maturity × breadth × young discount</code></p>
     <ul>
       <li><strong>Size base:</strong> TVL⅓ × $1B⅔ — TVL through its cube root, anchored at $1B, so

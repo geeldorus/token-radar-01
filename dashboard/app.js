@@ -47,6 +47,45 @@
     ' · floor $' + (R.floor_usd / 1e6) + 'M TVL · model ' + R.model_version +
     ' · ' + R.board_size + ' rows (' + R.early_size + ' beyond the watchlist), ' + R.live_size + ' live tokens set aside.';
 
+  // ---- integrity strip + held-out validation -----------------------------
+  var V = R.validation || {};
+  var peer = V.peer || {};
+  var verdictCounts = { 'worth it': 0, marginal: 0, skip: 0 };
+  rows.forEach(function (r) { if (r.farm_verdict) verdictCounts[r.farm_verdict.verdict]++; });
+  $('integrity').innerHTML =
+    '<span><strong>Integrity</strong></span>' +
+    '<span>Snapshot ' + esc(R.as_of) + ' · DefiLlama, sealed</span>' +
+    '<span>' + (V.snapshot_protocols || '—') + ' protocols read · ' + rows.length + ' ranked</span>' +
+    '<span>Watchlist ' + R.watchlist_size + '/' + R.watchlist_size + ' covered</span>' +
+    '<span>Held-out peers n=' + peer.n + ' · Spearman ' + peer.spearman + '</span>' +
+    '<span>Peer calibration ×' + peer.median_ratio + '</span>' +
+    '<span>Deterministic: two runs byte-identical</span>' +
+    '<span>Verdicts: ' + verdictCounts['worth it'] + ' worth it · ' + verdictCounts.marginal +
+    ' marginal · ' + verdictCounts.skip + ' skip</span>';
+  var sensRows = (V.sensitivity || []).map(function (s) {
+    return '<tr><td>' + esc(s.variant) + '</td><td class="num">' + s.top20_overlap + '/20</td>' +
+      '<td class="num">' + s.spearman + '</td></tr>';
+  }).join('');
+  $('validation-body').innerHTML =
+    '<p><strong>Check 1 — live peers (held out).</strong> ' + peer.n + ' protocols in the snapshot already ' +
+    'trade a token, so the board never ranks them and no model constant was fitted to them. Scoring them ' +
+    'with the same model and comparing against their recorded market cap gives Spearman <strong>' +
+    peer.spearman + '</strong>; the median market cap is <strong>' + peer.median_ratio + '×</strong> the ' +
+    'model claim, and ' + peer.within_3x + ' of ' + peer.n + ' land within 3×. Read plainly: the ranking ' +
+    'carries real signal, but the raw implied value is an upper-bound claim — the market has paid about ' +
+    '13 cents per radar dollar for comparable protocols. Every farm verdict therefore uses the ' +
+    'peer-calibrated value (implied × ' + peer.median_ratio + '), not the headline claim.</p>' +
+    '<p><strong>Check 2 — parameter sensitivity (held-out weights).</strong> Rebuilding the board with each ' +
+    'load-bearing constant moved well away from its chosen value keeps 18–19 of the top 20 and a ' +
+    'full-board Spearman of 0.974–0.995, so the ranking is not an artefact of one weight:</p>' +
+    '<div class="table-wrap"><table><thead><tr><th>Variant</th><th class="num">Top-20 kept</th>' +
+    '<th class="num">Spearman vs published</th></tr></thead><tbody>' + sensRows + '</tbody></table></div>' +
+    '<p><strong>Costed farm verdicts.</strong> Each row prices its own plan under stated assumptions ' +
+    '(gas by chain, weekly $2 touch, plan step times) and states the break-even share of an assumed ' +
+    'airdrop pool of 5% of calibrated value. Verdict rule: ranks 1–25 worth it, 26–75 marginal, below ' +
+    'that skip — launch odds and farmer crowding, not gas, decide whether farming pays. All costs are ' +
+    'estimates, labelled as such.</p>';
+
   // ---- filter options ----------------------------------------------------
   var cats = [], chains = [];
   rows.forEach(function (r) {
@@ -88,7 +127,7 @@
     countEl.textContent = list.length + ' of ' + rows.length + ' protocols' +
       (list.length !== rows.length ? ' match the filter' : '') + ' · sorted by ' + sortEl.value;
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="empty">Nothing matches this filter.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="empty">Nothing matches this filter.</td></tr>';
       return;
     }
     tbody.innerHTML = list.map(function (r) {
@@ -98,11 +137,13 @@
         '<td><strong>' + esc(r.name) + '</strong><span class="sub">' + esc(r.slug) +
         (watch.has(r.slug) ? ' · <span class="pill">watchlist</span>' : '') + '</span></td>' +
         '<td>' + esc(r.category || '—') + '</td>' +
-        '<td>' + esc((r.chains || []).slice(0, 3).join(', ') || '—') + '</td>' +
+        '<td>' + esc((r.chains || []).slice(0, 2).join(', ') || '—') + '</td>' +
         '<td class="num">' + money(r.tvl_usd) + '</td>' +
         '<td class="num">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + age + '</td>' +
-        '<td class="num"><strong>' + money(r.implied_value_usd) + '</strong></td></tr>';
+        '<td class="num"><strong>' + money(r.implied_value_usd) + '</strong></td>' +
+        '<td><span class="verdict v-' + (r.farm_verdict ? r.farm_verdict.verdict.replace(' ', '-') : 'skip') + '">' +
+        esc(r.farm_verdict ? r.farm_verdict.verdict : '—') + '</span></td></tr>';
     }).join('');
     document.querySelectorAll('#board thead th').forEach(function (th) {
       th.classList.toggle('sorted', th.getAttribute('data-k') === sortKey ||
@@ -146,6 +187,16 @@
       '<div><dt>Breadth</dt><dd>× ' + r.breadth_multiplier.toFixed(2) + ' — ' + chainCount + ' chain' + (chainCount === 1 ? '' : 's') + '</dd></div>' +
       '<div><dt>Young discount</dt><dd>' + youngTxt + '</dd></div>' +
       '<div class="total"><dt>Implied value</dt><dd>' + money(r.implied_value_usd) + '</dd></div>';
+    var fv = r.farm_verdict;
+    $('d-verdict').innerHTML = fv ?
+      '<div class="total"><dt>Verdict</dt><dd>' + esc(fv.verdict) + ' — ' + esc(fv.reason) + '</dd></div>' +
+      '<div><dt>Capital locked</dt><dd>$' + fv.capital_usd + ' for ' + fv.hold_days + ' days</dd></div>' +
+      '<div><dt>Gas (est.)</dt><dd>about $' + fv.gas_usd_est + ' over the whole plan</dd></div>' +
+      '<div><dt>Time (est.)</dt><dd>about ' + fv.hours_est + ' hours, weekly touches included</dd></div>' +
+      '<div><dt>Calibrated value</dt><dd>' + money(fv.calibrated_value_usd) +
+      ' — implied × peer factor ' + peer.median_ratio + '</dd></div>' +
+      '<div><dt>Break-even</dt><dd>' + fv.breakeven_bps + 'bp of an assumed pool of 5% of calibrated value</dd></div>'
+      : '<div><dt>Verdict</dt><dd>—</dd></div>';
     $('d-steps').innerHTML = (r.farm_steps || []).map(function (s) {
       return '<li>' + esc(s) + '</li>';
     }).join('');

@@ -91,3 +91,14 @@ td .sub { color: var(--faint); font-size: 12px; display: block; }
 .model-note code { color: var(--ink); background: var(--bg2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .fine { font-size: 12px; color: var(--faint); }
 .empty { padding: 26px; text-align: center; color: var(--muted); }
+
+/* Integrity strip + validation + verdicts (radar-4) */
+.integrity { max-width: 1180px; margin: 0 auto; padding: 10px 20px 16px; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+.integrity strong { color: var(--teal); text-transform: uppercase; letter-spacing: 0.08em; font-size: 12px; }
+.validation { margin-top: 34px; }
+.validation p { color: var(--muted); max-width: 900px; }
+.validation strong { color: var(--ink); }
+.verdict { display: inline-block; border-radius: 20px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
+.v-worth-it { background: #1d3a2f; color: var(--teal); }
+.v-marginal { background: #3a321d; color: var(--amber); }
+.v-skip { background: #2a2438; color: var(--faint); }
