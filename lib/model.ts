@@ -1,4 +1,9 @@
-// Token radar model, version radar-3: a snapshot in, a ranked board out.
+// Token radar model, version radar-4: a snapshot in, a ranked board out.
+//
+// Radar-4 keeps radar-3's ranking exactly and adds the methodology backing radar-3 lacked:
+// two held-out checks computed from the snapshot itself (live-token peers the model never
+// ranks, and parameter sensitivity), a peer calibration factor, and a costed farm verdict
+// per row. Every number below is derived from the sealed snapshot; nothing is fetched.
 //
 // The board ranks every pre-token protocol the house's watchlist rule would keep — the 40
 // watchlist slugs plus every other pre-token protocol below or above the floor that is not a
@@ -89,10 +94,31 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live view carries, by market cap. */
 export const LIVE_ROWS = 24;
+
+/** A costed farm verdict: what the plan costs, and whether it is worth doing. */
+export interface FarmVerdict {
+  capital_usd: number;
+  gas_usd_est: number;
+  hours_est: number;
+  hold_days: number;
+  /** Implied value scaled by the peer calibration factor (live peers' median mcap/implied). */
+  calibrated_value_usd: number;
+  /** Share of an assumed 5%-of-calibrated-value airdrop pool the farmer must win to break even, in basis points. */
+  breakeven_bps: number;
+  verdict: 'worth it' | 'marginal' | 'skip';
+  reason: string;
+}
+
+/** The two held-out checks, computed from the snapshot at build time. */
+export interface Validation {
+  peer: { n: number; spearman: number; median_ratio: number; within_3x: number };
+  sensitivity: Array<{ variant: string; top20_overlap: number; spearman: number }>;
+  snapshot_protocols: number;
+}
 
 /** One row of board.json. */
 export interface BoardRow {
@@ -121,6 +147,7 @@ export interface BoardRow {
     age_days: number | null;
   };
   farm_steps: string[];
+  farm_verdict: FarmVerdict;
 }
 
 /** A board row's compact form for data.js, farm plan included. */
@@ -143,6 +170,7 @@ export interface RadarRow {
   breadth_multiplier: number;
   young_discount: number;
   farm_steps: string[];
+  farm_verdict: FarmVerdict;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's value, not a model's. */
@@ -170,6 +198,7 @@ export interface RadarData {
   live_size: number;
   rows: RadarRow[];
   live: LiveRow[];
+  validation: Validation;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -279,6 +308,82 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
+/** Spearman rank correlation of two equal-length series (average ranks on ties). */
+export function spearman(x: number[], y: number[]): number {
+  const rankOf = (a: number[]): number[] => {
+    const order = a.map((v, i) => [v, i] as const).sort((p, q) => p[0] - q[0]);
+    const ranks = new Array<number>(a.length);
+    for (let i = 0; i < order.length; i++) {
+      let j = i;
+      while (j + 1 < order.length && order[j + 1]![0] === order[i]![0]) j++;
+      const avg = (i + j) / 2 + 1;
+      for (let k = i; k <= j; k++) ranks[order[k]![1]] = avg;
+      i = j;
+    }
+    return ranks;
+  };
+  const rx = rankOf(x);
+  const ry = rankOf(y);
+  const n = x.length;
+  const mx = rx.reduce((a, b) => a + b, 0) / n;
+  const my = ry.reduce((a, b) => a + b, 0) / n;
+  let cov = 0;
+  let vx = 0;
+  let vy = 0;
+  for (let i = 0; i < n; i++) {
+    cov += (rx[i]! - mx) * (ry[i]! - my);
+    vx += (rx[i]! - mx) ** 2;
+    vy += (ry[i]! - my) ** 2;
+  }
+  return vx === 0 || vy === 0 ? 0 : cov / Math.sqrt(vx * vy);
+}
+
+/**
+ * Held-out check 1 — live peers. Protocols whose token already trades are never ranked and
+ * no model constant was fitted to them, so they are a genuine held-out set: score each with
+ * the same model and compare against the market cap the snapshot records. The median
+ * mcap/implied ratio is the peer calibration factor used in farm verdicts: it says what
+ * fraction of a radar claim the market has actually paid for comparable protocols.
+ */
+export function peerValidation(snapshot: Snapshot, model: ModelConstants = MODEL): Validation['peer'] {
+  const peers = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0);
+  const implied = peers.map((p) => impliedValue(p, snapshot.as_of, model).implied);
+  const mcap = peers.map((p) => p.mcap_usd!);
+  const ratios = peers.map((p, i) => mcap[i]! / implied[i]!).sort((a, b) => a - b);
+  const median = ratios.length === 0 ? 1 : ratios[Math.floor(ratios.length / 2)]!;
+  return {
+    n: peers.length,
+    spearman: round4(spearman(implied, mcap)),
+    median_ratio: round4(median),
+    within_3x: ratios.filter((r) => r > 1 / 3 && r < 3).length,
+  };
+}
+
+/**
+ * Held-out check 2 — parameter sensitivity. Rebuild the board with each load-bearing
+ * constant moved well away from its chosen value and measure how much of the board
+ * survives: top-20 overlap and full-board Spearman against the published ranking.
+ * A ranking that collapses when a weight moves is an artefact of the weight.
+ */
+export function sensitivityCheck(snapshot: Snapshot, base: BoardRow[]): Validation['sensitivity'] {
+  const variants: Array<[string, ModelConstants]> = [
+    ['growth weight 0.8 → 0.4', { ...MODEL, growth_weight: 0.4 }],
+    ['growth weight 0.8 → 1.2', { ...MODEL, growth_weight: 1.2 }],
+    ['TVL power 3 → 2 (nearer raw TVL)', { ...MODEL, tvl_power: 2 }],
+    ['TVL power 3 → 4 (flatter size)', { ...MODEL, tvl_power: 4 }],
+  ];
+  const baseTop = new Set(base.slice(0, 20).map((r) => r.slug));
+  return variants.map(([variant, model]) => {
+    const alt = buildBoard(snapshot, model);
+    const altRank = new Map(alt.map((r) => [r.slug, r.rank]));
+    return {
+      variant,
+      top20_overlap: alt.slice(0, 20).filter((r) => baseTop.has(r.slug)).length,
+      spearman: round4(spearman(base.map((r) => r.rank), base.map((r) => altRank.get(r.slug)!))),
+    };
+  });
+}
+
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
@@ -297,6 +402,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     return { p, v };
   });
   scored.sort((a, b) => b.v.implied - a.v.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  const calibration = peerValidation(snapshot, model).median_ratio;
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -323,6 +429,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       age_days: s.v.age,
     },
     farm_steps: farmSteps(s.p, s.v.age),
+    farm_verdict: farmVerdict(s.p, i + 1, s.v.implied, s.v.age, calibration),
   }));
 }
 
@@ -505,6 +612,45 @@ function verifyStep(p: SnapshotProtocol, chain: string): FarmStep {
 }
 
 /**
+ * The costed verdict on farming one protocol. Costs are estimates under stated assumptions:
+ * gas per transaction by chain (see gasFeeUsd), one setup + one main + one second action,
+ * then a $2 weekly touch for the hold; time from the plan's own step times. The allocation
+ * basis is explicit: if an airdrop distributed 5% of the peer-calibrated value, the farmer
+ * must win `breakeven_bps` basis points of that pool to cover gas. The verdict itself is a
+ * stated judgement rule on rank, because launch odds and farmer crowding — not gas — are
+ * what actually decide whether farming pays: top 25 worth it, 26–75 marginal, below skip.
+ */
+export function farmVerdict(p: SnapshotProtocol, rank: number, implied: number, age: number | null, calibration: number): FarmVerdict {
+  const chain = chainOf(p);
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  const fee = gasFeeUsd(gasToken(chain));
+  const gas = fee + fee + 2 + 2 * weeks;
+  const hours = Math.round(((20 + 15 + 10 + 10 * weeks + 10) / 60) * 10) / 10;
+  const calibrated = Math.round(implied * calibration);
+  const pool = 0.05 * calibrated;
+  const breakevenBps = pool > 0 ? Math.round((gas / pool) * 10_000 * 100) / 100 : 0;
+  const verdict: FarmVerdict['verdict'] = rank <= 25 ? 'worth it' : rank <= 75 ? 'marginal' : 'skip';
+  const reason =
+    verdict === 'worth it'
+      ? `Top-25 implied value; about $${gas} of gas and ${hours}h over ${hold} days breaks even at ${breakevenBps}bp of a 5%-of-calibrated-value pool.`
+      : verdict === 'marginal'
+        ? `Mid-board: the same ~$${gas} and ${hours}h buys a thinner claim; farm only with spare capital and time.`
+        : `Below rank 75 the claim is too thin against ~$${gas} of gas and ${hours}h; skip unless you already use ${p.name}.`;
+  return {
+    capital_usd: capital,
+    gas_usd_est: gas,
+    hours_est: hours,
+    hold_days: hold,
+    calibrated_value_usd: calibrated,
+    breakeven_bps: breakevenBps,
+    verdict,
+    reason,
+  };
+}
+
+/**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age), never from a hand-written list,
  * and every step names the protocol and its chain, so no two rows share a step.
@@ -565,6 +711,7 @@ export function radarRow(row: BoardRow): RadarRow {
     breadth_multiplier: row.model.breadth_multiplier,
     young_discount: row.model.young_discount,
     farm_steps: row.farm_steps,
+    farm_verdict: row.farm_verdict,
   };
 }
 
@@ -586,6 +733,11 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live_size: live.length,
     rows: board.map(radarRow),
     live,
+    validation: {
+      peer: peerValidation(snapshot, model),
+      sensitivity: sensitivityCheck(snapshot, board),
+      snapshot_protocols: snapshot.protocols.length,
+    },
   };
   return { board, radar };
 }
