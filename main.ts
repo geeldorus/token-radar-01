@@ -1,7 +1,7 @@
 // Token radar entry (Node 22, standard library only).
 //
 // Reads the sealed snapshot at /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol the watchlist rule keeps with the radar-3 model in lib/model.ts, writes the
+// pre-token protocol the watchlist rule keeps with the radar-4 model in lib/model.ts, writes the
 // ranked board to /output/board.json and the dashboard's data to /output/data.js, copies
 // dashboard/ and screenshots/ to /output, and writes /output/dossier.json with the vendored
 // make.fun library, exactly as the scorer rebuilds it.
@@ -88,5 +88,6 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+    `token radar: held-out peers n=${radar.validation.peer.n} spearman=${radar.validation.peer.spearman} calibration=${radar.validation.peer.median_ratio}; sensitivity top-20 kept ${radar.validation.sensitivity.map((s) => s.top20_overlap).join('/')}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
